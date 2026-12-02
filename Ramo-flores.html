@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Para Valentina — Ramo de Flores ASCII 3D</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050507;
+      color: #f4e8eb;
+      font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+      user-select: none;
+      touch-action: none;
+    }
+    #ascii-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+    }
+    #ascii-canvas:active {
+      cursor: grabbing;
+    }
+    .control-pill {
+      background: rgba(15, 14, 18, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 170, 190, 0.16);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    }
+    .ctrl-btn {
+      transition: background-color 0.15s ease, transform 0.1s ease, color 0.15s ease;
+    }
+    .ctrl-btn:hover {
+      background-color: rgba(255, 140, 170, 0.18);
+      color: #fff;
+    }
+    .ctrl-btn:active {
+      transform: scale(0.94);
+    }
+  </style>
+</head>
+<body>
+  <!-- Lienzo principal donde se renderiza la cuadrícula ASCII TrueColor -->
+  <canvas id="ascii-canvas"></canvas>
+
+  <!-- Barra minimalista de controles (colapsable con H o el botón) -->
+  <div id="controls-wrapper" class="fixed bottom-4 right-4 z-20 flex flex-col items-end gap-2">
+    <div id="controls-panel" class="control-pill rounded-xl px-2.5 py-2 flex flex-wrap items-center justify-end gap-1.5 text-xs text-rose-100/80 max-w-[92vw] transition-all duration-200">
+      <button id="btn-play" class="ctrl-btn rounded-lg px-2.5 py-1.5 font-medium" title="Pausar / Reanudar (Espacio)">
+        ⏸ Pausar
+      </button>
+      <div class="h-4 w-px bg-rose-200/15 mx-0.5"></div>
+      <button id="btn-slower" class="ctrl-btn rounded-lg px-2 py-1.5" title="Reducir velocidad (-)">−</button>
+      <span id="speed-label" class="px-1 text-[11px] text-rose-200/70 min-w-[3.2rem] text-center">1.0x</span>
+      <button id="btn-faster" class="ctrl-btn rounded-lg px-2 py-1.5" title="Aumentar velocidad (+)">+</button>
+      <div class="h-4 w-px bg-rose-200/15 mx-0.5"></div>
+      <button id="btn-zoom-out" class="ctrl-btn rounded-lg px-2 py-1.5" title="Alejar ([)">🔍−</button>
+      <button id="btn-zoom-in" class="ctrl-btn rounded-lg px-2 py-1.5" title="Acercar (])">🔍+</button>
+      <div class="h-4 w-px bg-rose-200/15 mx-0.5"></div>
+      <button id="btn-next" class="ctrl-btn rounded-lg px-2.5 py-1.5" title="Siguiente mensaje (N)">Mensaje ⏭</button>
+      <button id="btn-reset" class="ctrl-btn rounded-lg px-2.5 py-1.5" title="Reiniciar (R)">↺</button>
+      <button id="btn-hide" class="ctrl-btn rounded-lg px-2 py-1.5 text-rose-200/60" title="Ocultar controles (H)">✕</button>
+    </div>
+
+    <!-- Botón discreto para volver a mostrar los controles cuando están ocultos -->
+    <button id="btn-show" class="hidden control-pill ctrl-btn rounded-full px-3 py-1.5 text-[11px] text-rose-200/70" title="Mostrar controles (H)">
+      ⌨ Controles
+    </button>
+  </div>
+
+  <script>
+    (() => {
+      // =========================================================================
+      // 1. CONFIGURACIÓN GENERAL Y MENSAJES ROMÁNTICOS PARA VALENTINA
+      // =========================================================================
+      const HEADER_TEXT = "PARA MI AMOR";
+      const FOOTER_TEXT = "Creado con mucho amor para Valentina (2026) ";
+      const MESSAGES = [
+        "Entre miles de flores, siempre elegiría aquella que me recuerda a ti, Valentina.",
+        "Si mi amor floreciera en palabras, mi jardín llevaría tu nombre.",
+        "Cada pétalo de esta rosa guarda un pensamiento, y todos mis pensamientos son para ti.",
+        "No necesito primavera para florecer, porque tú iluminas todos mis días.",
+        "Este ramo no tiene fecha ni final, igual que lo que siento por ti.",
+        "Valentina, contigo cada detalle sencillo se vuelve algo inolvidable."
+      ];
+
+      // Rampa de densidad ASCII (de sombra suave a máxima luminosidad)
+      const ASCII_RAMP = " .,:;-~=+*#%@";
+      const RAMP_LEN = ASCII_RAMP.length - 1;
+
+      // Dirección de luz principal normalizada (arriba-derecha-frente)
+      const LIGHT_RAW = { x: 0.45, y: 0.65, z: 0.72 };
+      const lightMag = Math.hypot(LIGHT_RAW.x, LIGHT_RAW.y, LIGHT_RAW.z);
+      const LIGHT = {
+        x: LIGHT_RAW.x / lightMag,
+        y: LIGHT_RAW.y / lightMag,
+        z: LIGHT_RAW.z / lightMag
+      };
+
+      // =========================================================================
+      // 2. ESTADO DE LA SIMULACIÓN Y CONTROLES
+      // =========================================================================
+      const state = {
+        angleY: 0,
+        pitchX: 0.21, // ~12 grados de inclinación para apreciar la cúpula de flores
+        baseSpinSpeed: 0.48, // rad/s
+        speedMultiplier: 1.0,
+        spinning: true,
+        zoom: 1.0, // escala de cámara / detalle ASCII
+        // Control de arrastre manual
+        dragging: false,
+        lastPointerX: 0,
+        lastPointerY: 0,
+        // Estado de máquina de escribir para mensajes
+        msgIndex: 0,
+        msgPhase: "typing", // "typing" | "hold" | "erasing" | "pause"
+        msgTimer: 0,
+        msgVisibleStart: 0,
+        msgVisibleEnd: 0,
+        // Tiempo global
+        elapsed: 0
+      };
+
+      // =========================================================================
+      // 3. GENERACIÓN PROCEDURAL DE LA ESCENA 3D (INGENIERÍA INVERSA DEL RAMO)
+      // =========================================================================
+      // Cada punto: { x, y, z, nx, ny, nz, r, g, b }
+      let scenePoints = [];
+
+      // Generador pseudoaleatorio determinista para que el ramo siempre sea hermoso y consistente
+      let seed = 20260214;
+      function rand() {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function addPoint(x, y, z, nx, ny, nz, r, g, b) {
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        scenePoints.push({
+          x, y, z,
+          nx: nx / nLen,
+          ny: ny / nLen,
+          nz: nz / nLen,
+          r: clamp(Math.round(r), 0, 255),
+          g: clamp(Math.round(g), 0, 255),
+          b: clamp(Math.round(b), 0, 255)
+        });
+      }
+
+      // A) Envoltorio cónico de papel ("bouquet wrap") + lazo rojo carmesí
+      function buildBouquetWrap() {
+        const yMin = -1.68;
+        const yMax = 0.28;
+        const stepsY = 82;
+        const stepsTheta = 76;
+
+        for (let i = 0; i <= stepsY; i++) {
+          const t = i / stepsY; // 0 = base inferior, 1 = borde superior del cono
+          const y = yMin + t * (yMax - yMin);
+
+          // Perfil del envoltorio: se abre un poco en la base, se estrecha en el cuello (t ~ 0.24)
+          // y luego se ensancha en un cono elegante hacia arriba
+          let baseRadius;
+          if (t < 0.24) {
+            const u = t / 0.24;
+            baseRadius = 0.24 - 0.11 * Math.sin(u * Math.PI * 0.5);
+          } else {
+            const u = (t - 0.24) / 0.76;
+            baseRadius = 0.13 + Math.pow(u, 1.18) * 0.94;
+          }
+
+          for (let j = 0; j < stepsTheta; j++) {
+            const theta = (j / stepsTheta) * Math.PI * 2;
+
+            // Pliegues orgánicos del papel de regalo
+            const pleat = 1 + 0.055 * Math.sin(theta * 6 + t * 2.2) * Math.pow(t, 0.7)
+                            + 0.03 * Math.cos(theta * 11 - t * 3.0);
+
+            // Borde superior ondulado en forma de pétalos de papel
+            const topWave = 0.12 * Math.sin(theta * 4 + 0.6) + 0.06 * Math.cos(theta * 7);
+            if (t > 0.85 && y > yMax - 0.16 + topWave * 0.55) {
+              continue;
+            }
+
+            const r = baseRadius * pleat;
+            const x = r * Math.cos(theta);
+            const z = r * Math.sin(theta);
+
+            // Normal aproximada hacia afuera con ligera inclinación del cono
+            const nx = Math.cos(theta);
+            const nz = Math.sin(theta);
+            const ny = -0.28;
+
+            // Color del papel: crema cálido, rosa pálido y sombreado sutil en los pliegues
+            const foldShade = 0.92 + 0.08 * Math.sin(theta * 6 + t * 2.2);
+            const cr = (228 - 22 * (1 - t)) * foldShade;
+            const cg = (204 - 28 * (1 - t)) * foldShade;
+            const cb = (208 - 20 * (1 - t)) * foldShade;
+
+            addPoint(x, y, z, nx, ny, nz, cr, cg, cb);
+          }
+        }
+
+        // Lazo rojo carmesí alrededor del cuello del ramo (t ~ 0.24 => y ~ -1.21)
+        const neckY = -1.20;
+        const neckR = 0.155;
+        for (let i = 0; i < 12; i++) {
+          const dy = (i / 11 - 0.5) * 0.11;
+          for (let j = 0; j < 44; j++) {
+            const theta = (j / 44) * Math.PI * 2;
+            const rr = neckR + 0.015 * Math.sin(theta * 2);
+            addPoint(
+              rr * Math.cos(theta),
+              neckY + dy,
+              rr * Math.sin(theta),
+              Math.cos(theta), 0.1, Math.sin(theta),
+              235, 38, 72
+            );
+          }
+        }
+        // Dos orejas del moño y dos cintas colgantes al frente (+Z)
+        for (let side of [-1, 1]) {
+          for (let u = 0; u <= 24; u++) {
+            const a = (u / 24) * Math.PI * 2;
+            const bx = side * (0.14 + 0.12 * Math.cos(a));
+            const by = neckY + 0.06 * Math.sin(a);
+            const bz = neckR + 0.06 + 0.04 * Math.sin(a * 2);
+            addPoint(bx, by, bz, side * 0.4, 0.3, 0.9, 245, 45, 82);
+          }
+          // Cintas colgantes
+          for (let k = 0; k < 22; k++) {
+            const f = k / 21;
+            const cx = side * (0.05 + f * 0.14 + 0.02 * Math.sin(f * 5));
+            const cy = neckY - 0.04 - f * 0.36;
+            const cz = neckR + 0.04 + f * 0.04;
+            addPoint(cx, cy, cz, 0, 0.1, 1, 225, 32, 68);
+          }
+        }
+      }
+
+      // Helper para orientar un punto local de una flor hacia una dirección normal (dirX, dirY, dirZ)
+      function placeOrientedPoint(cx, cy, cz, dirX, dirY, dirZ, lx, ly, lz, lnx, lny, lnz, r, g, b) {
+        const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
+        const uy = dirY / dLen;
+        const ux = dirX / dLen;
+        const uz = dirZ / dLen;
+
+        // Base ortonormal (right, up=dir, forward)
+        let rx = 1, ry = 0, rz = 0;
+        if (Math.abs(uy) < 0.95) {
+          rx = -uz; ry = 0; rz = ux;
+        } else {
+          rx = 1; ry = 0; rz = 0;
+        }
+        const rLen = Math.hypot(rx, ry, rz) || 1;
+        rx /= rLen; ry /= rLen; rz /= rLen;
+
+        // forward = up x right
+        const fx = uy * rz - uz * ry;
+        const fy = uz * rx - ux * rz;
+        const fz = ux * ry - uy * rx;
+
+        const wx = cx + lx * rx + ly * ux + lz * fx;
+        const wy = cy + lx * ry + ly * uy + lz * fy;
+        const wz = cz + lx * rz + ly * uz + lz * fz;
+
+        const wnx = lnx * rx + lny * ux + lnz * fx;
+        const wny = lnx * ry + lny * uy + lnz * fy;
+        const wnz = lnx * rz + lny * uz + lnz * fz;
+
+        addPoint(wx, wy, wz, wnx, wny, wnz, r, g, b);
+      }
+
+      // B) Rosa 3D paramétrica (espiral de pétalos en capas)
+      function addRose(cx, cy, cz, dirX, dirY, dirZ, scale, baseColor) {
+        const layers = 4;
+        for (let layer = 0; layer < layers; layer++) {
+          const lt = layer / (layers - 1);
+          const petals = 5 + layer * 2;
+          const samples = 110 + layer * 45;
+          for (let i = 0; i < samples; i++) {
+            const u = i / samples;
+            const angle = u * Math.PI * 2 + layer * 0.65;
+            const petalWave = 0.72 + 0.28 * Math.sin(angle * petals);
+            const r = scale * (0.14 + lt * 0.78) * petalWave;
+            const cupY = scale * (0.34 - lt * 0.24 + 0.16 * Math.sin(angle * petals) * lt);
+
+            const lx = r * Math.cos(angle);
+            const lz = r * Math.sin(angle);
+            const ly = cupY;
+
+            // Variación de tono: centro más intenso, bordes ligeramente más claros
+            const shade = 0.72 + 0.35 * lt;
+            const cr = baseColor[0] * shade + lt * 18;
+            const cg = baseColor[1] * shade + lt * 10;
+            const cb = baseColor[2] * shade + lt * 14;
+
+            placeOrientedPoint(
+              cx, cy, cz, dirX, dirY, dirZ,
+              lx, ly, lz,
+              Math.cos(angle) * 0.65, 0.75, Math.sin(angle) * 0.65,
+              cr, cg, cb
+            );
+          }
+        }
+        // Centro espiralado compacto
+        for (let i = 0; i < 45; i++) {
+          const t = i / 45;
+          const a = t * Math.PI * 6;
+          const r = scale * 0.16 * t;
+          placeOrientedPoint(
+            cx, cy, cz, dirX, dirY, dirZ,
+            r * Math.cos(a), scale * (0.28 + 0.08 * (1 - t)), r * Math.sin(a),
+            0, 1, 0,
+            baseColor[0] * 0.65, baseColor[1] * 0.55, baseColor[2] * 0.65
+          );
+        }
+      }
+
+      // C) Girasol / Flor dorada 3D
+      function addSunflower(cx, cy, cz, dirX, dirY, dirZ, scale) {
+        // Disco central ámbar oscuro (filotaxis de Fibonacci)
+        const goldenAngle = 2.3999632;
+        for (let i = 0; i < 85; i++) {
+          const r = scale * 0.38 * Math.sqrt(i / 85);
+          const a = i * goldenAngle;
+          const ly = scale * 0.12 * (1 - (r / (scale * 0.42)) ** 2);
+          placeOrientedPoint(
+            cx, cy, cz, dirX, dirY, dirZ,
+            r * Math.cos(a), ly, r * Math.sin(a),
+            0, 1, 0,
+            110 + (i % 3) * 14, 58 + (i % 4) * 8, 22
+          );
+        }
+        // Pétalos amarillos vibrantes en 2 anillos
+        const petalCount = 16;
+        for (let p = 0; p < petalCount; p++) {
+          const baseA = (p / petalCount) * Math.PI * 2;
+          for (let s = 0; s < 16; s++) {
+            const t = s / 15;
+            const r = scale * (0.35 + t * 0.68);
+            const width = Math.sin(t * Math.PI) * 0.14;
+            for (let w of [-1, 0, 1]) {
+              const a = baseA + w * width;
+              const ly = scale * (0.04 + 0.08 * Math.sin(t * Math.PI) - 0.06 * t);
+              placeOrientedPoint(
+                cx, cy, cz, dirX, dirY, dirZ,
+                r * Math.cos(a), ly, r * Math.sin(a),
+                Math.cos(a) * 0.3, 0.95, Math.sin(a) * 0.3,
+                252, 208 - t * 28, 36 + t * 18
+              );
+            }
+          }
+        }
+      }
+
+      // D) Peonía / Margarita frondosa (blanca, rosa pastel o lavanda)
+      function addPeony(cx, cy, cz, dirX, dirY, dirZ, scale, petalColor, centerColor) {
+        for (let i = 0; i < 42; i++) {
+          const r = scale * 0.22 * Math.sqrt(i / 42);
+          const a = i * 2.3999632;
+          placeOrientedPoint(
+            cx, cy, cz, dirX, dirY, dirZ,
+            r * Math.cos(a), scale * 0.18, r * Math.sin(a),
+            0, 1, 0,
+            centerColor[0], centerColor[1], centerColor[2]
+          );
+        }
+        const rings = 3;
+        for (let ring = 0; ring < rings; ring++) {
+          const rt = ring / (rings - 1);
+          const petals = 9 + ring * 3;
+          const samples = 135;
+          for (let i = 0; i < samples; i++) {
+            const a = (i / samples) * Math.PI * 2 + ring * 0.4;
+            const wave = 0.68 + 0.32 * Math.abs(Math.sin(a * petals * 0.5));
+            const r = scale * (0.28 + rt * 0.65) * wave;
+            const ly = scale * (0.22 - rt * 0.16 + 0.09 * Math.sin(a * petals));
+            placeOrientedPoint(
+              cx, cy, cz, dirX, dirY, dirZ,
+              r * Math.cos(a), ly, r * Math.sin(a),
+              Math.cos(a) * 0.5, 0.85, Math.sin(a) * 0.5,
+              petalColor[0] * (0.85 + 0.15 * rt),
+              petalColor[1] * (0.85 + 0.15 * rt),
+              petalColor[2] * (0.85 + 0.15 * rt)
+            );
+          }
+        }
+      }
+
+      // E) Hoja verde esmeralda / salvia
+      function addLeaf(cx, cy, cz, dirX, dirY, dirZ, length, width, shadeFactor) {
+        const steps = 18;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const w = Math.sin(t * Math.PI) * width;
+          const arch = Math.sin(t * Math.PI * 0.85) * length * 0.22;
+          for (let s = -2; s <= 2; s++) {
+            const frac = s / 2;
+            const lx = frac * w;
+            const ly = t * length;
+            const lz = arch - Math.abs(frac) * 0.04;
+            placeOrientedPoint(
+              cx, cy, cz, dirX, dirY, dirZ,
+              lx, ly, lz,
+              frac * 0.4, 0.5, 0.8,
+              (42 + t * 25) * shadeFactor,
+              (155 + t * 48) * shadeFactor,
+              (78 + t * 24) * shadeFactor
+            );
+          }
+        }
+      }
+
+      // F) Espiga alta de lavanda / flor silvestre sobresaliendo en la parte superior
+      function addLavenderSprig(cx, cy, cz, dirX, dirY, dirZ, height, color) {
+        const steps = 34;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const bend = Math.pow(t, 2) * 0.14;
+          // Tallo fino
+          placeOrientedPoint(
+            cx, cy, cz, dirX, dirY, dirZ,
+            bend, t * height, 0,
+            0.3, 0.7, 0.6,
+            68, 148, 82
+          );
+          // Brotes de color en la mitad superior
+          if (t > 0.42) {
+            for (let b = 0; b < 4; b++) {
+              const ba = b * (Math.PI / 2) + t * 8;
+              const br = 0.055 * (1 - (t - 0.42) * 0.8);
+              placeOrientedPoint(
+                cx, cy, cz, dirX, dirY, dirZ,
+                bend + br * Math.cos(ba), t * height, br * Math.sin(ba),
+                Math.cos(ba), 0.5, Math.sin(ba),
+                color[0], color[1], color[2]
+              );
+            }
+          }
+        }
+      }
+
+      // Ensamblar toda la escena 3D
+      function buildScene() {
+        scenePoints = [];
+        seed = 20260214;
+
+        // 1. Envoltorio cónico y lazo
+        buildBouquetWrap();
+
+        // 2. Cúpula de flores principales (posiciones cuidadosamente distribuidas para silueta frondosa)
+        const flowers = [
+          // Centro superior
+          { type: "rose", x: 0.00, y: 0.92, z: 0.05, dx: 0.0, dy: 1.0, dz: 0.1, s: 0.44, c: [232, 34, 72] },
+          { type: "sunflower", x: 0.52, y: 0.72, z: 0.34, dx: 0.5, dy: 0.8, dz: 0.4, s: 0.42 },
+          { type: "peony", x: -0.50, y: 0.74, z: 0.32, dx: -0.5, dy: 0.8, dz: 0.4, s: 0.42, c: [255, 212, 224], cc: [255, 185, 95] },
+          { type: "rose", x: 0.05, y: 0.54, z: 0.68, dx: 0.05, dy: 0.55, dz: 0.85, s: 0.40, c: [248, 84, 118] },
+          { type: "peony", x: -0.44, y: 0.46, z: -0.52, dx: -0.5, dy: 0.6, dz: -0.6, s: 0.42, c: [245, 240, 248], cc: [248, 206, 86] },
+          { type: "sunflower", x: 0.48, y: 0.54, z: -0.46, dx: 0.5, dy: 0.7, dz: -0.5, s: 0.40 },
+          { type: "rose", x: -0.04, y: 0.66, z: -0.62, dx: 0.0, dy: 0.7, dz: -0.7, s: 0.42, c: [220, 26, 62] },
+          // Anillo intermedio y lateral para volumen completo en 360°
+          { type: "rose", x: -0.82, y: 0.42, z: 0.02, dx: -0.85, dy: 0.55, dz: 0.05, s: 0.36, c: [238, 52, 86] },
+          { type: "peony", x: 0.82, y: 0.40, z: -0.02, dx: 0.85, dy: 0.55, dz: -0.05, s: 0.38, c: [214, 158, 248], cc: [255, 220, 120] },
+          { type: "rose", x: 0.54, y: 0.34, z: 0.62, dx: 0.6, dy: 0.45, dz: 0.7, s: 0.35, c: [252, 124, 96] },
+          { type: "peony", x: -0.56, y: 0.32, z: 0.60, dx: -0.6, dy: 0.45, dz: 0.7, s: 0.36, c: [255, 246, 242], cc: [250, 195, 70] },
+          { type: "rose", x: 0.68, y: 0.78, z: -0.08, dx: 0.65, dy: 0.85, dz: -0.1, s: 0.34, c: [242, 48, 92] },
+          { type: "peony", x: -0.66, y: 0.80, z: -0.12, dx: -0.65, dy: 0.85, dz: -0.15, s: 0.35, c: [255, 178, 204], cc: [255, 224, 110] },
+          { type: "rose", x: -0.34, y: 0.94, z: -0.28, dx: -0.3, dy: 0.95, dz: -0.25, s: 0.33, c: [198, 118, 242] },
+          { type: "rose", x: 0.36, y: 0.92, z: -0.24, dx: 0.35, dy: 0.95, dz: -0.2, s: 0.33, c: [255, 110, 132] }
+        ];
+
+        for (const f of flowers) {
+          if (f.type === "rose") {
+            addRose(f.x, f.y, f.z, f.dx, f.dy, f.dz, f.s, f.c);
+          } else if (f.type === "sunflower") {
+            addSunflower(f.x, f.y, f.z, f.dx, f.dy, f.dz, f.s);
+          } else if (f.type === "peony") {
+            addPeony(f.x, f.y, f.z, f.dx, f.dy, f.dz, f.s, f.c, f.cc);
+          }
+        }
+
+        // 3. Follaje y hojas verde esmeralda / salvia alrededor de la base de las flores
+        const leafCount = 26;
+        for (let i = 0; i < leafCount; i++) {
+          const a = (i / leafCount) * Math.PI * 2 + (rand() - 0.5) * 0.25;
+          const rad = 0.72 + rand() * 0.24;
+          const y = 0.14 + rand() * 0.28;
+          addLeaf(
+            rad * Math.cos(a), y, rad * Math.sin(a),
+            Math.cos(a) * 0.85, 0.55 + rand() * 0.4, Math.sin(a) * 0.85,
+            0.44 + rand() * 0.22,
+            0.14 + rand() * 0.06,
+            0.78 + rand() * 0.35
+          );
+        }
+
+        // 4. Espigas altas de lavanda y ramitas silvestres sobresaliendo en la parte superior
+        const sprigColors = [
+          [208, 132, 255],
+          [255, 128, 168],
+          [255, 224, 118],
+          [242, 72, 108],
+          [238, 232, 255]
+        ];
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2 + rand() * 0.3;
+          const rad = 0.22 + rand() * 0.55;
+          const color = sprigColors[i % sprigColors.length];
+          addLavenderSprig(
+            rad * Math.cos(a), 0.72 + rand() * 0.18, rad * Math.sin(a),
+            Math.cos(a) * (0.28 + rand() * 0.25), 1.0, Math.sin(a) * (0.28 + rand() * 0.25),
+            0.55 + rand() * 0.36,
+            color
+          );
+        }
+      }
+
+      // =========================================================================
+      // 4. PARTÍCULAS / ESTRELLAS DE FONDO
+      // =========================================================================
+      const STAR_CHARS = [".", "·", "*"];
+      let stars = [];
+
+      function buildStars(count) {
+        stars = [];
+        for (let i = 0; i < count; i++) {
+          const isCrimson = Math.random() < 0.22;
+          stars.push({
+            u: Math.random(), // posición normalizada 0..1
+            v: Math.random(),
+            char: STAR_CHARS[Math.floor(Math.random() * STAR_CHARS.length)],
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.8 + Math.random() * 1.8,
+            baseAlpha: 0.18 + Math.random() * 0.55,
+            color: isCrimson
+              ? (Math.random() < 0.5 ? [235, 68, 105] : [255, 140, 175])
+              : [215, 218, 228]
+          });
+        }
+      }
+
+      // =========================================================================
+      // 5. CONFIGURACIÓN DEL CANVAS Y CUADRÍCULA ASCII RESPONSIVA
+      // =========================================================================
+      const canvas = document.getElementById("ascii-canvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let cellW = 7;
+      let cellH = 12;
+      let cols = 120;
+      let rows = 50;
+
+      // Buffers reutilizables para evitar recolección de basura en cada frame
+      let zBuffer = new Float32Array(0);
+      let charBuffer = [];
+      let rBuffer = new Uint8Array(0);
+      let gBuffer = new Uint8Array(0);
+      let bBuffer = new Uint8Array(0);
+
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Tamaño de fuente monoespaciada adaptativo según pantalla y zoom
+        const baseFont = viewW < 640 ? 9.5 : 11.5;
+        const fontSize = clamp(baseFont * state.zoom, 7, 20);
+        cellH = Math.round(fontSize * 1.12);
+        cellW = Math.round(fontSize * 0.62);
+
+        cols = Math.max(40, Math.floor(viewW / cellW));
+        rows = Math.max(24, Math.floor(viewH / cellH));
+
+        const total = cols * rows;
+        zBuffer = new Float32Array(total);
+        charBuffer = new Array(total);
+        rBuffer = new Uint8Array(total);
+        gBuffer = new Uint8Array(total);
+        bBuffer = new Uint8Array(total);
+
+        ctx.font = `500 ${fontSize}px 'JetBrains Mono', 'Fira Code', 'Consolas', monospace`;
+        ctx.textBaseline = "top";
+        ctx.textAlign = "left";
+      }
+
+      // =========================================================================
+      // 6. MÁQUINA DE ESCRIBIR PARA LOS MENSAJES ROMÁNTICOS
+      // =========================================================================
+      function updateMessageAnimation(dt) {
+        const currentMsg = MESSAGES[state.msgIndex];
+        state.msgTimer += dt;
+
+        if (state.msgPhase === "typing") {
+          const charsPerSec = 26;
+          const target = Math.floor(state.msgTimer * charsPerSec);
+          state.msgVisibleStart = 0;
+          state.msgVisibleEnd = Math.min(currentMsg.length, target);
+          if (state.msgVisibleEnd >= currentMsg.length) {
+            state.msgPhase = "hold";
+            state.msgTimer = 0;
+          }
+        } else if (state.msgPhase === "hold") {
+          if (state.msgTimer >= 3.2) {
+            state.msgPhase = "erasing";
+            state.msgTimer = 0;
+          }
+        } else if (state.msgPhase === "erasing") {
+          // Borrado progresivo de izquierda a derecha (como en el video original)
+          const erasePerSec = 42;
+          state.msgVisibleStart = Math.min(currentMsg.length, Math.floor(state.msgTimer * erasePerSec));
+          state.msgVisibleEnd = currentMsg.length;
+          if (state.msgVisibleStart >= currentMsg.length) {
+            state.msgPhase = "pause";
+            state.msgTimer = 0;
+          }
+        } else if (state.msgPhase === "pause") {
+          if (state.msgTimer >= 0.45) {
+            state.msgIndex = (state.msgIndex + 1) % MESSAGES.length;
+            state.msgPhase = "typing";
+            state.msgTimer = 0;
+            state.msgVisibleStart = 0;
+            state.msgVisibleEnd = 0;
+          }
+        }
+      }
+
+      function nextMessageNow() {
+        state.msgIndex = (state.msgIndex + 1) % MESSAGES.length;
+        state.msgPhase = "typing";
+        state.msgTimer = 0;
+        state.msgVisibleStart = 0;
+        state.msgVisibleEnd = 0;
+      }
+
+      // =========================================================================
+      // 7. RENDERIZADO PRINCIPAL (Z-BUFFER + SOMBRAS + ESTRELLAS + TEXTOS)
+      // =========================================================================
+      function renderFrame() {
+        // 1. Limpiar fondo negro puro
+        ctx.fillStyle = "#050507";
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        // 2. Dibujar estrellas/partículas de fondo con parpadeo suave
+        for (let i = 0; i < stars.length; i++) {
+          const s = stars[i];
+          const twinkle = 0.55 + 0.45 * Math.sin(state.elapsed * s.speed + s.phase);
+          const alpha = s.baseAlpha * twinkle;
+          ctx.fillStyle = `rgba(${s.color[0]},${s.color[1]},${s.color[2]},${alpha.toFixed(3)})`;
+          const sx = Math.floor(s.u * cols) * cellW;
+          const sy = Math.floor(s.v * rows) * cellH;
+          ctx.fillText(s.char, sx, sy);
+        }
+
+        // 3. Limpiar Z-buffer y proyectar todos los puntos 3D del ramo
+        const total = cols * rows;
+        zBuffer.fill(-1e9);
+
+        const cosY = Math.cos(state.angleY);
+        const sinY = Math.sin(state.angleY);
+        const cosX = Math.cos(state.pitchX);
+        const sinX = Math.sin(state.pitchX);
+
+        // Escala de proyección adaptada al tamaño de la ventana
+        const minDim = Math.min(viewW, viewH);
+        const projScale = minDim * 0.40 * (0.85 + 0.15 * state.zoom);
+        const camDist = 4.3;
+
+        // Centro ligeramente desplazado hacia arriba para dejar aire a los mensajes inferiores
+        const centerX = viewW * 0.5;
+        const centerY = viewH * 0.51;
+
+        for (let i = 0; i < scenePoints.length; i++) {
+          const p = scenePoints[i];
+
+          // Rotación alrededor del eje Y
+          const rx = p.x * cosY + p.z * sinY;
+          const rz = -p.x * sinY + p.z * cosY;
+          const ry = p.y;
+
+          // Inclinación alrededor del eje X (pitch)
+          const fy = ry * cosX - rz * sinX;
+          const fz = ry * sinX + rz * cosX;
+          const fx = rx;
+
+          const depth = camDist - fz;
+          if (depth <= 0.3) continue;
+
+          const invDepth = 1 / depth;
+          const screenX = centerX + fx * projScale * invDepth;
+          const screenY = centerY - fy * projScale * invDepth;
+
+          const col = Math.floor(screenX / cellW);
+          const row = Math.floor(screenY / cellH);
+
+          if (col < 0 || col >= cols || row < 2 || row >= rows - 4) continue;
+
+          const idx = row * cols + col;
+          if (fz > zBuffer[idx]) {
+            zBuffer[idx] = fz;
+
+            // Rotar normal para iluminación Lambertiana
+            const rnx = p.nx * cosY + p.nz * sinY;
+            const rnz = -p.nx * sinY + p.nz * cosY;
+            const rny = p.ny;
+
+            const fny = rny * cosX - rnz * sinX;
+            const fnz = rny * sinX + rnz * cosX;
+            const fnx = rnx;
+
+            const ndotl = Math.max(0, fnx * LIGHT.x + fny * LIGHT.y + fnz * LIGHT.z);
+            // Factor de iluminación con luz ambiental + difusa + leve profundidad
+            const depthBoost = clamp((fz + 1.5) / 3.0, 0.25, 1.0);
+            const lum = clamp(0.24 + 0.76 * ndotl * depthBoost, 0.08, 1.0);
+
+            const charIdx = Math.min(RAMP_LEN, Math.max(1, Math.floor(lum * RAMP_LEN)));
+            charBuffer[idx] = ASCII_RAMP[charIdx];
+
+            // Color RGB final sombreado
+            const shade = 0.38 + 0.68 * lum;
+            rBuffer[idx] = clamp(Math.round(p.r * shade), 0, 255);
+            gBuffer[idx] = clamp(Math.round(p.g * shade), 0, 255);
+            bBuffer[idx] = clamp(Math.round(p.b * shade), 0, 255);
+          }
+        }
+
+        // 4. Dibujar los caracteres visibles del Z-buffer
+        for (let row = 2; row < rows - 4; row++) {
+          const yPx = row * cellH;
+          const rowOffset = row * cols;
+          for (let col = 0; col < cols; col++) {
+            const idx = rowOffset + col;
+            if (zBuffer[idx] > -1e8) {
+              ctx.fillStyle = `rgb(${rBuffer[idx]},${gBuffer[idx]},${bBuffer[idx]})`;
+              ctx.fillText(charBuffer[idx], col * cellW, yPx);
+            }
+          }
+        }
+
+        // 5. Dibujar encabezado superior ("PARA MI AMOR") en degradado rosa/coral
+        drawHeader();
+
+        // 6. Dibujar mensaje romántico principal y firma inferior para Valentina
+        drawMessages();
+      }
+
+      function drawHeader() {
+        const headerFontSize = viewW < 640 ? 12 : 14;
+        ctx.save();
+        ctx.font = `700 ${headerFontSize}px 'JetBrains Mono', 'Fira Code', monospace`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+
+        const charSpacing = headerFontSize * 0.72;
+        const totalW = HEADER_TEXT.length * charSpacing;
+        const startX = (viewW - totalW) * 0.5;
+        const y = viewW < 640 ? 14 : 20;
+
+        for (let i = 0; i < HEADER_TEXT.length; i++) {
+          const t = i / Math.max(1, HEADER_TEXT.length - 1);
+          const r = Math.round(255 - t * 18);
+          const g = Math.round(132 + t * 54);
+          const b = Math.round(166 + t * 28);
+          ctx.fillStyle = `rgb(${r},${g},${b})`;
+          ctx.fillText(HEADER_TEXT[i], startX + i * charSpacing, y);
+        }
+        ctx.restore();
+      }
+
+      function drawMessages() {
+        const msg = MESSAGES[state.msgIndex];
+        const isMobile = viewW < 640;
+        const mainSize = isMobile ? 12 : 14;
+        const subSize = isMobile ? 10.5 : 12;
+
+        ctx.save();
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+
+        // Línea principal (con soporte de ajuste si la pantalla es muy angosta)
+        ctx.font = `500 ${mainSize}px 'JetBrains Mono', 'Fira Code', monospace`;
+        const charWMain = ctx.measureText("M").width;
+        const maxCharsPerLine = Math.max(24, Math.floor((viewW - 32) / charWMain));
+
+        // Dividir en líneas si excede el ancho de pantalla
+        const lines = wrapText(msg, maxCharsPerLine);
+        const footerY = viewH - (isMobile ? 20 : 24);
+        const lineHeight = mainSize * 1.45;
+        const firstLineY = footerY - 22 - (lines.length - 1) * lineHeight;
+
+        let globalCharIndex = 0;
+        for (let l = 0; l < lines.length; l++) {
+          const line = lines[l];
+          const lineW = line.length * charWMain;
+          const startX = (viewW - lineW) * 0.5;
+          const y = firstLineY + l * lineHeight;
+
+          for (let c = 0; c < line.length; c++) {
+            const idx = globalCharIndex;
+            if (idx >= state.msgVisibleStart && idx < state.msgVisibleEnd) {
+              const t = idx / Math.max(1, msg.length - 1);
+              // Degradado sutil rosa cálido -> durazno -> blanco rosado
+              const r = 255;
+              const g = Math.round(186 + 52 * Math.sin(t * Math.PI));
+              const b = Math.round(198 + 42 * t);
+              ctx.fillStyle = `rgb(${r},${g},${b})`;
+              ctx.fillText(line[c], startX + c * charWMain, y);
+            }
+            globalCharIndex++;
+          }
+          // Contar el espacio implícito entre líneas
+          globalCharIndex++;
+        }
+
+        // Firma fija inferior: "Creado con mucho amor para Valentina (2026) ❤️"
+        ctx.font = `400 ${subSize}px 'JetBrains Mono', 'Fira Code', monospace`;
+        const heart = "❤️";
+        const textW = ctx.measureText(FOOTER_TEXT).width;
+        const heartW = ctx.measureText(heart).width;
+        const startFooterX = (viewW - (textW + heartW)) * 0.5;
+
+        ctx.fillStyle = "rgba(218, 178, 190, 0.72)";
+        ctx.fillText(FOOTER_TEXT, startFooterX, footerY);
+        ctx.fillStyle = "#ff2e55";
+        ctx.fillText(heart, startFooterX + textW, footerY);
+
+        ctx.restore();
+      }
+
+      function wrapText(text, maxChars) {
+        if (text.length <= maxChars) return [text];
+        const words = text.split(" ");
+        const lines = [];
+        let current = "";
+        for (const w of words) {
+          if ((current + (current ? " " : "") + w).length <= maxChars) {
+            current += (current ? " " : "") + w;
+          } else {
+            if (current) lines.push(current);
+            current = w;
+          }
+        }
+        if (current) lines.push(current);
+        return lines;
+      }
+
+      // =========================================================================
+      // 8. BUCLE DE ANIMACIÓN (60 FPS)
+      // =========================================================================
+      let lastTime = performance.now();
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        state.elapsed += dt;
+
+        if (state.spinning && !state.dragging) {
+          state.angleY += state.baseSpinSpeed * state.speedMultiplier * dt;
+        }
+
+        updateMessageAnimation(dt);
+        renderFrame();
+
+        requestAnimationFrame(loop);
+      }
+
+      // =========================================================================
+      // 9. INTERACCIÓN (TECLADO, MOUSE, TÁCTIL Y BARRA DE CONTROLES)
+      // =========================================================================
+      const btnPlay = document.getElementById("btn-play");
+      const speedLabel = document.getElementById("speed-label");
+      const controlsPanel = document.getElementById("controls-panel");
+      const btnShow = document.getElementById("btn-show");
+
+      function syncUI() {
+        btnPlay.textContent = state.spinning ? "⏸ Pausar" : "▶ Girar";
+        speedLabel.textContent = `${state.speedMultiplier.toFixed(1)}x`;
+      }
+
+      function togglePlay() {
+        state.spinning = !state.spinning;
+        syncUI();
+      }
+
+      function changeSpeed(delta) {
+        state.speedMultiplier = clamp(Math.round((state.speedMultiplier + delta) * 10) / 10, 0.2, 4.0);
+        syncUI();
+      }
+
+      function changeZoom(delta) {
+        state.zoom = clamp(Math.round((state.zoom + delta) * 10) / 10, 0.65, 1.65);
+        resizeCanvas();
+      }
+
+      function resetAll() {
+        state.angleY = 0;
+        state.pitchX = 0.21;
+        state.speedMultiplier = 1.0;
+        state.spinning = true;
+        state.zoom = 1.0;
+        state.msgIndex = 0;
+        state.msgPhase = "typing";
+        state.msgTimer = 0;
+        state.msgVisibleStart = 0;
+        state.msgVisibleEnd = 0;
+        resizeCanvas();
+        syncUI();
+      }
+
+      function toggleControlsVisibility() {
+        const isHidden = controlsPanel.classList.contains("hidden");
+        if (isHidden) {
+          controlsPanel.classList.remove("hidden");
+          btnShow.classList.add("hidden");
+        } else {
+          controlsPanel.classList.add("hidden");
+          btnShow.classList.remove("hidden");
+        }
+      }
+
+      // Eventos de botones
+      btnPlay.addEventListener("click", togglePlay);
+      document.getElementById("btn-slower").addEventListener("click", () => changeSpeed(-0.2));
+      document.getElementById("btn-faster").addEventListener("click", () => changeSpeed(0.2));
+      document.getElementById("btn-zoom-out").addEventListener("click", () => changeZoom(-0.1));
+      document.getElementById("btn-zoom-in").addEventListener("click", () => changeZoom(0.1));
+      document.getElementById("btn-next").addEventListener("click", nextMessageNow);
+      document.getElementById("btn-reset").addEventListener("click", resetAll);
+      document.getElementById("btn-hide").addEventListener("click", toggleControlsVisibility);
+      btnShow.addEventListener("click", toggleControlsVisibility);
+
+      // Eventos de teclado (fieles al código original)
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space") {
+          e.preventDefault();
+          togglePlay();
+        } else if (e.key === "+" || e.key === "=") {
+          changeSpeed(0.2);
+        } else if (e.key === "-" || e.key === "_") {
+          changeSpeed(-0.2);
+        } else if (e.key === "r" || e.key === "R") {
+          resetAll();
+        } else if (e.key === "n" || e.key === "N") {
+          nextMessageNow();
+        } else if (e.key === "]") {
+          changeZoom(0.1);
+        } else if (e.key === "[") {
+          changeZoom(-0.1);
+        } else if (e.key === "h" || e.key === "H") {
+          toggleControlsVisibility();
+        }
+      });
+
+      // Rueda del mouse para zoom de detalle ASCII
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        changeZoom(e.deltaY < 0 ? 0.1 : -0.1);
+      }, { passive: false });
+
+      // Arrastre manual con mouse o dedo para rotar/inclinar el ramo
+      canvas.addEventListener("pointerdown", (e) => {
+        state.dragging = true;
+        state.lastPointerX = e.clientX;
+        state.lastPointerY = e.clientY;
+        canvas.setPointerCapture(e.pointerId);
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!state.dragging) return;
+        const dx = e.clientX - state.lastPointerX;
+        const dy = e.clientY - state.lastPointerY;
+        state.lastPointerX = e.clientX;
+        state.lastPointerY = e.clientY;
+
+        state.angleY += dx * 0.008;
+        state.pitchX = clamp(state.pitchX + dy * 0.006, -0.55, 0.85);
+      });
+
+      function endDrag() {
+        state.dragging = false;
+      }
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", endDrag);
+
+      window.addEventListener("resize", resizeCanvas);
+
+      // =========================================================================
+      // 10. INICIALIZACIÓN
+      // =========================================================================
+      window.onload = () => {
+        buildScene();
+        buildStars(160);
+        resizeCanvas();
+        syncUI();
+        lastTime = performance.now();
+        requestAnimationFrame(loop);
+      };
+    })();
+  </script>
+</body>
+</html>
